@@ -4,8 +4,8 @@ OpenAI-compatible access to LightVela.
 
 **Focus: the raw model.** The main route talks directly to the LightVela
 gateway (`https://token.lightvela.ai/v1`) and returns the model's own output
-(`glm-5.3-flash`). The Tencent IM bridge in `server.py` is an optional legacy
-path that drives the full web agent instead.
+(`glm-5.3-flash`). The Tencent IM bridge in `main.go` (Go) is an optional
+legacy path that drives the full web agent instead.
 
 ## Main route: raw model via the LightVela gateway
 
@@ -66,7 +66,7 @@ HTTP.
 
 ## Optional legacy path: IM agent bridge
 
-`server.py` exposes the full LightVela web agent (not the raw model) as a local
+`main.go` exposes the full LightVela web agent (not the raw model) as a local
 OpenAI-compatible API by relaying messages over Tencent IM inside a headless
 Chrome driven through CDP:
 
@@ -87,7 +87,8 @@ Setup: put the web session in `~/.lightvela/session.env` (600) with `BEARER`,
 `LC_SESSION`, `LC_RCE_BROWSER`, `API`, then:
 
 ```bash
-LV_BOT_ID=<bot-id> LV_INSTANCE_ID=<instance-id> python3 server.py
+go build -o lightvela-bridge .
+LV_BOT_ID=<bot-id> LV_INSTANCE_ID=<instance-id> ./lightvela-bridge
 curl -s http://127.0.0.1:20130/health      # {"ok":true}
 curl -s http://127.0.0.1:20130/v1/models    # [{"id":"lightvela-agent",...}]
 ```
@@ -97,9 +98,15 @@ Register it in 9router like the raw route, with prefix `lvagent`, upstream
 
 ## Files
 
-- `server.py` — legacy FastAPI IM bridge: `/health`, `/v1/models`,
-  `/v1/chat/completions`
-- `ingest.py` — optional one-shot ingest helper (writes a POST body to a 600 file)
+- `main.go` — legacy IM bridge (Go): `/health`, `/v1/models`,
+  `/v1/chat/completions`, plus the `ingest` subcommand
+- `main_test.go` — handler, IM-expiry and live-CDP tests (`go test ./...`)
+- `go.mod` / `go.sum` — module `github.com/0x-zeze/lightvela-bridge`
+  (only dependency: `gorilla/websocket`)
+
+`./lightvela-bridge ingest` is the optional one-shot helper (listens on
+`127.0.0.1:20999`, writes a POST body to a 600 file, default
+`~/.lightvela/gateway_key`).
 
 ## Configuration (bridge env)
 
