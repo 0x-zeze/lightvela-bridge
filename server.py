@@ -26,8 +26,8 @@ from fastapi.responses import JSONResponse
 HOME = '/root/.lightvela'
 SESSION_ENV = f'{HOME}/session.env'
 IM_CACHE = f'{HOME}/im_session.json'
-BOT_ID = os.environ.get('LV_BOT_ID', 'BOT_ID_REDACTED')
-INSTANCE_ID = os.environ.get('LV_INSTANCE_ID', 'INSTANCE_ID_REDACTED')
+BOT_ID = os.environ.get('LV_BOT_ID', '')
+INSTANCE_ID = os.environ.get('LV_INSTANCE_ID', '')
 CDP_HTTP = os.environ.get('CDP_HTTP')  # optional override
 CHROME_CACHE = os.environ.get('CHROME_CACHE', '/root/.hermes/cache/browser/chromium')
 CHROME_DIR = os.environ.get('CHROME_DIR', '/root/lightvela-bridge/chrome')
@@ -247,6 +247,8 @@ async def cdp_eval(expr, timeout=60):
 
 
 async def ensure_login(force=False):
+    if not BOT_ID:
+        raise RuntimeError('LV_BOT_ID is not set')
     ready = None
     for _ in range(20):
         ready = await cdp_eval("document.readyState")
