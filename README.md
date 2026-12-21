@@ -69,7 +69,7 @@ for its reply, and returns it in OpenAI response shape.
 
 4. **Register in 9router** (prefix `lvagent`, upstream `http://127.0.0.1:20130/v1`):
    ```bash
-   TOKEN=$(python3 -c "import hashlib;print(hashlib.sha256((open('$HOME/.9router/machine-id').read().strip()+'9r-cli-auth'+open('$HOME/.9router/auth/cli-secret').read().strip()).encode()).hexdigest()[:16])")
+   TOKEN=$(python3 -c "import hashlib,os;print(hashlib.sha256((open(os.path.expanduser('~/.9router/machine-id')).read().strip()+'9r-cli-auth'+open(os.path.expanduser('~/.9router/auth/cli-secret')).read().strip()).encode()).hexdigest()[:16])")
    H=(-H "x-9r-cli-token: $TOKEN" -H 'content-type: application/json')
 
    # 1) provider node
@@ -108,8 +108,10 @@ for its reply, and returns it in OpenAI response shape.
 | `LV_TAB_MATCH` | `lightvela.ai` | URL substring of the tab to drive |
 | `CDP_PORT` | `9223` | Chrome remote debugging port |
 | `CDP_HTTP` | – | full CDP base URL override |
-| `CHROME_BIN` | – | Chrome executable path |
+| `CHROME_BIN` | first Chrome in PATH | Chrome executable path |
 | `CHROME_DIR` | `./chrome` | Chrome user-data-dir owned by the bridge |
+| `LV_HOME` | `~/.lightvela` | dir holding `session.env` / `im_session.json` |
+| `LV_API_BASE` | `https://api.lightvela.ai` | LightVela API base override |
 | `LV_REPLY_TIMEOUT` | `240` | seconds to wait for the bot reply |
 | `LV_QUIET_SECONDS` | `5` | quiet window before a reply is considered final |
 
@@ -186,6 +188,7 @@ until `Archive.DownloadURL` is filled. `debug/exec` may sit at 502
 | `bridge JS injection failed` | Injection landed in a context replaced by navigation | Wait for the page to settle, then inject |
 | `Cannot read properties of undefined (reading 'init')` | `__lvBridge` wiped by navigation | Re-inject; check `typeof window.__lvBridge` |
 | `debug/exec` → 502 | envd stream error | Use `tat/session`, IM, or rescue_export |
+| `SDK not ready ... kicked offline` | Another LightVela session logged in with the same IM account | Close the other session; the bridge re-logins and retries once |
 | `usage` is 0 | IM reports no token counts | Expected |
 | `Extra data` when parsing | trailing `data: [DONE]` | `raw_decode` |
 | 401 on pro `/v1/models` | client key vs gateway key mixed up | `sk-<machineId>-...` is a 9router client key |

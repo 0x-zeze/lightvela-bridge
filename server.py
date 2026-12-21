@@ -7,14 +7,15 @@ LightVela agent through Tencent IM, using an always-on Chrome tab that
 holds the @tencentcloud/chat SDK session (driven over CDP).
 
 Requires:
-  - Chrome with remote debugging on 127.0.0.1:9222 (browser-use daemon)
-  - /root/.lightvela/session.env  (BEARER / LC_SESSION / LC_RCE_BROWSER)
+  - Chrome/Chromium (headless is fine; set CHROME_BIN if not in PATH)
+  - ~/.lightvela/session.env  (BEARER / LC_SESSION / LC_RCE_BROWSER)
   - a tab on lightvela.ai already logged into the IM SDK
     (this service re-initialises it from /v1/collaboration/me/im/session)
 """
 import asyncio
 import json
 import os
+import shutil
 import time
 import uuid
 
@@ -23,18 +24,19 @@ import websockets
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-HOME = '/root/.lightvela'
+HOME = os.environ.get('LV_HOME', os.path.expanduser('~/.lightvela'))
 SESSION_ENV = f'{HOME}/session.env'
 IM_CACHE = f'{HOME}/im_session.json'
 BOT_ID = os.environ.get('LV_BOT_ID', '')
 INSTANCE_ID = os.environ.get('LV_INSTANCE_ID', '')
 CDP_HTTP = os.environ.get('CDP_HTTP')  # optional override
-CHROME_CACHE = os.environ.get('CHROME_CACHE', '/root/.hermes/cache/browser/chromium')
-CHROME_DIR = os.environ.get('CHROME_DIR', '/root/lightvela-bridge/chrome')
-CHROME_BIN = os.environ.get('CHROME_BIN', '/root/.hermes/tools/chromium-1248/chrome-linux64/chrome')
+CHROME_DIR = os.environ.get('CHROME_DIR', './chrome')
+CHROME_BIN = (os.environ.get('CHROME_BIN')
+              or shutil.which('google-chrome') or shutil.which('chromium')
+              or shutil.which('chromium-browser') or shutil.which('chrome') or '')
 CDP_PORT = int(os.environ.get('CDP_PORT', '9223'))
 TAB_MATCH = os.environ.get('LV_TAB_MATCH', 'lightvela.ai')
-API_BASE = 'https://api.lightvela.ai'
+API_BASE = os.environ.get('LV_API_BASE', 'https://api.lightvela.ai')
 REPLY_TIMEOUT = int(os.environ.get('LV_REPLY_TIMEOUT', '240'))
 QUIET_SECONDS = int(os.environ.get('LV_QUIET_SECONDS', '5'))
 SDK_URL = 'https://cdn.jsdelivr.net/npm/@tencentcloud/chat@3.6.7/index.js'
@@ -112,6 +114,9 @@ BRIDGE_JS = r"""
       }
       if (window.__chat) { try { await window.__chat.destroy(); } catch (e) {} window.__chat = null; }
       window.__chat = window.TencentCloudChat.create({ SDKAppID: appId });
+      try {
+        window.__chat.on(window.TencentCloudChat.EVENT.KICKED_OUT, () => { window.__login = {code: -2}; });
+      } catch (e) {}
       const r = await window.__chat.login({ userID: userId, userSig: userSig });
       return r && r.data ? (r.data.errorInfo || 'login:' + JSON.stringify(r.data).slice(0, 200)) : 'login:' + JSON.stringify(r).slice(0, 200);
     },
@@ -158,6 +163,8 @@ def ensure_chrome():
     port = chrome_port()
     if port:
         return port
+    if not CHROME_BIN:
+        raise RuntimeError('no Chrome found: install Chrome/Chromium or set CHROME_BIN')
     import subprocess
     os.makedirs(CHROME_DIR, exist_ok=True)
     subprocess.Popen(
@@ -262,7 +269,7 @@ async def ensure_login(force=False):
         ok = await cdp_eval("typeof window.__lvBridge !== 'undefined'")
         if not ok:
             raise RuntimeError(f'bridge JS injection failed (readyState={ready})')
-    alive = await cdp_eval("!!(window.__chat && window.__login && window.__login.code === 0)")
+    alive = await cdp_eval("!!(window.__chat && window.__chat.isReady && window.__chat.isReady())")
     if alive and not force:
         return
     im = await get_im_session()
@@ -270,13 +277,17 @@ async def ensure_login(force=False):
         f"window.__lvBridge.init({im['sdkAppId']}, {json.dumps(im['userId'])}, {json.dumps(im['userSig'])})"
     )
     print('[bridge] login:', res, flush=True)
-    if not (isinstance(res, str) and 'success' in res.lower()):
+    ready = await cdp_eval("!!(window.__chat && window.__chat.isReady && window.__chat.isReady())")
+    if not ready:
         im = await refresh_im_session()
         res = await cdp_eval(
             f"window.__lvBridge.init({im['sdkAppId']}, {json.dumps(im['userId'])}, {json.dumps(im['userSig'])})"
         )
         print('[bridge] login retry:', res, flush=True)
-    await cdp_eval("window.__login = {code: 0}; 0")
+        ready = await cdp_eval("!!(window.__chat && window.__chat.isReady && window.__chat.isReady())")
+    await cdp_eval(f"window.__login = {{code: {0 if ready else -1}}}; 0")
+    if not ready:
+        raise RuntimeError('IM login not ready (account kicked offline? close other LightVela sessions)')
 
 
 def openai_response(model, content):
@@ -316,6 +327,9 @@ async def chat_completions(req: Request):
         try:
             await ensure_login()
             sent = await cdp_eval(f"window.__lvBridge.send({json.dumps(text)})")
+            if (not isinstance(sent, dict) or 'time' not in sent) and 'kicked' in str(sent).lower():
+                await ensure_login(force=True)
+                sent = await cdp_eval(f"window.__lvBridge.send({json.dumps(text)})")
             if not isinstance(sent, dict) or 'time' not in sent:
                 return JSONResponse({'error': {'message': f'send failed: {sent}'}}, status_code=502)
             since = sent['time']
